@@ -1,0 +1,152 @@
+{
+  "title": "Sparse Spectral Routing for Long-Context Scientific Reasoning",
+  "authors_short": "Vance et al.",
+  "year": 2026,
+  "venue": "Synthetic 6-Template Test",
+  "accent_color": "#38BDF8",
+  "secondary_color": "#A78BFA",
+  "voice": "am_fenrir:0.6,bm_george:0.4",
+  "speed": 1.06,
+  "pronunciation_map": {
+    "SpecRoute": "speck route"
+  },
+  "scenes": [
+    {
+      "id": "title",
+      "template": "title_card",
+      "kicker": "RESEARCH BRIEFING · 2026",
+      "headline": "Sparse Spectral Routing for Long-Context Reasoning",
+      "subheadline": "Cutting quadratic attention latency across hundred-page scientific manuscripts",
+      "narration": "Full papers overwhelm SOTA transformers. SpecRoute breaks that quadratic barrier.",
+      "bullets": [
+        "128K Context",
+        "Zero Retraining",
+        "3.8x Faster"
+      ],
+      "metrics": [],
+      "highlight_terms": [
+        "Sparse Spectral Routing",
+        "SOTA",
+        "SpecRoute",
+        "quadratic"
+      ]
+    },
+    {
+      "id": "sota",
+      "template": "sota_cards",
+      "kicker": "STATE OF THE ART",
+      "headline": "Three Ways Prior Models Tackle Long Context",
+      "narration": "Today's methods rely on sliding windows, fixed sparsity, or KV cache eviction.",
+      "bullets": [
+        "Sliding Windows: Restrict attention to nearby tokens, missing distant citations and appendices.",
+        "Static Sparse Masks: Skip preset patterns efficiently but miss dynamic cross-section links.",
+        "KV Eviction: Drop earlier tokens permanently once memory crosses a fixed budget."
+      ],
+      "metrics": [],
+      "highlight_terms": [
+        "sliding windows",
+        "sparsity",
+        "KV"
+      ]
+    },
+    {
+      "id": "gap",
+      "template": "gap_split",
+      "kicker": "THE RESEARCH GAP",
+      "headline": "Why Dense Attention Stalls on Full Papers",
+      "narration": "Dense attention compares every token pair. Spectral routing filters weak heads first.",
+      "bullets": [
+        "Quadratic Compute: Pairwise scoring explodes latency past thirty-two thousand tokens.",
+        "Redundant Weights: Over seventy percent of attention mass decays toward noise.",
+        "Frequency Gating: Fast Fourier projections detect global cross-section dependencies.",
+        "Sparse Top-K Pass: Exact attention runs strictly over high-salience evidence blocks."
+      ],
+      "metrics": [],
+      "highlight_terms": [
+        "Dense Attention",
+        "Spectral routing"
+      ]
+    },
+    {
+      "id": "architecture",
+      "template": "figure_spotlight",
+      "kicker": "METHOD // HERO ARCHITECTURE",
+      "headline": "Two-Stage Spectral Gate Pipeline",
+      "subheadline": "A drop-in routing block inserted right before multi-head self-attention.",
+      "narration": "Each block passes through an FFT spectral gate before sparse fusion.",
+      "bullets": [
+        "Block FFT: Compresses each window into low-frequency phase signatures.",
+        "Adaptive Router: Keeps only the top twelve percent of coupled spans.",
+        "Residual Fusion: Preserves local syntax via a lightweight sliding window."
+      ],
+      "metrics": [],
+      "figure_path": "01_data/samples/sample_figure.png",
+      "figure_caption": "Figure 1 (Synthetic): Sparse Spectral Routing architecture and prefill latency scaling.",
+      "callout": "Spectral Gate prunes 88% of low-energy token pairs before attention",
+      "callout_point": [
+        0.62,
+        0.5
+      ],
+      "highlight_terms": [
+        "FFT",
+        "spectral gate",
+        "sparse"
+      ]
+    },
+    {
+      "id": "metrics",
+      "template": "key_metrics",
+      "kicker": "KEY FINDINGS",
+      "headline": "Major Speedups Without Losing Recall",
+      "narration": "At p < 0.001, it runs 3.8x faster, saving sixty-four percent memory at ninety-four percent recall.",
+      "speed": 1.08,
+      "bullets": [
+        "Evaluated at 128K token length on a single workstation GPU (p < 0.001)"
+      ],
+      "metrics": [
+        {
+          "label": "Decode Speedup",
+          "value": "3.8x",
+          "delta": "+280% throughput",
+          "context": "Versus FlashAttention dense baseline at 128K tokens."
+        },
+        {
+          "label": "KV Memory Saved",
+          "value": "-64%",
+          "delta": "2.8x smaller cache",
+          "context": "Prunes low-salience frequency blocks during decode."
+        },
+        {
+          "label": "QA Recall Score",
+          "value": "94.2%",
+          "delta": "+0.4% vs dense",
+          "context": "Multi-hop citation synthesis across full manuscripts."
+        }
+      ],
+      "highlight_terms": [
+        "3.8x",
+        "sixty-four",
+        "ninety-four"
+      ]
+    },
+    {
+      "id": "outro",
+      "template": "outro",
+      "kicker": "KEY TAKEAWAY",
+      "headline": "Global Context at a Fraction of the Cost",
+      "subheadline": "Frequency-domain gating turns dense reasoning into a drop-in sparse pass.",
+      "narration": "SpecRoute shows lightweight spectral priors unlock fast, full-paper scientific reasoning without retraining.",
+      "bullets": [
+        "Drop-in frequency router compatible with pretrained transformer checkpoints",
+        "Cuts 128K KV cache footprint by 64% while preserving citation accuracy",
+        "Next step: extend routing kernels to multimodal figures and RNA-seq tables"
+      ],
+      "metrics": [],
+      "highlight_terms": [
+        "SpecRoute",
+        "full-paper",
+        "retraining"
+      ]
+    }
+  ]
+}

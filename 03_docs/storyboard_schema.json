@@ -1,0 +1,363 @@
+{
+  "$defs": {
+    "MetricItem": {
+      "description": "Single quantitative result displayed in a key_metrics card.",
+      "properties": {
+        "label": {
+          "description": "Short metric name, e.g. 'Top-1 Accuracy'.",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "value": {
+          "description": "Hero figure string, e.g. '94.2%' or '3.8x'.",
+          "maxLength": 24,
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        },
+        "delta": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional comparison delta, e.g. '+6.4% vs SOTA'.",
+          "title": "Delta"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "maxLength": 110,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional brief explanation or benchmark.",
+          "title": "Context"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "title": "MetricItem",
+      "type": "object"
+    },
+    "Scene": {
+      "description": "Single ordered visual + narrated segment in the explainer video.",
+      "properties": {
+        "id": {
+          "description": "Unique slug identifier for the scene.",
+          "maxLength": 48,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "template": {
+          "description": "Remotion layout template name.",
+          "enum": [
+            "title_card",
+            "sota_cards",
+            "gap_split",
+            "figure_spotlight",
+            "key_metrics",
+            "outro"
+          ],
+          "title": "Template",
+          "type": "string"
+        },
+        "kicker": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional short uppercase badge displayed above the headline.",
+          "title": "Kicker"
+        },
+        "narration": {
+          "description": "Canonical spoken narration (keep exact scientific spelling; pronunciation_map rewrites TTS input only).",
+          "minLength": 1,
+          "title": "Narration",
+          "type": "string"
+        },
+        "headline": {
+          "description": "Concise display headline shown on screen.",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Headline",
+          "type": "string"
+        },
+        "subheadline": {
+          "anyOf": [
+            {
+              "maxLength": 180,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional supporting line.",
+          "title": "Subheadline"
+        },
+        "bullets": {
+          "description": "Bullet points for sota_cards (cards), gap_split (first half=gap vs second half=shift), figure_spotlight sidebar, or outro.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Bullets",
+          "type": "array"
+        },
+        "metrics": {
+          "description": "Quantitative cards used by key_metrics.",
+          "items": {
+            "$ref": "#/$defs/MetricItem"
+          },
+          "title": "Metrics",
+          "type": "array"
+        },
+        "figure_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional path to an extracted or cropped PNG/JPG figure (relative to paper results dir, storyboard dir, or repo root).",
+          "title": "Figure Path"
+        },
+        "figure_caption": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional clean caption below figure.",
+          "title": "Figure Caption"
+        },
+        "callout": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional short callout annotation overlaid on figure_spotlight.",
+          "title": "Callout"
+        },
+        "callout_point": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional normalized [x, y] anchor (0.0-1.0) inside the figure viewport for the callout reticle.",
+          "title": "Callout Point"
+        },
+        "highlight_terms": {
+          "description": "Important words or short phrases to highlight visually in text and captions.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Highlight Terms",
+          "type": "array"
+        },
+        "voice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional per-scene Kokoro voice ID or weighted blend (e.g. 'bm_george' or 'af_heart:0.65,af_bella:0.35').",
+          "title": "Voice"
+        },
+        "speed": {
+          "anyOf": [
+            {
+              "maximum": 1.5,
+              "minimum": 0.6,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional per-scene speech speed multiplier override.",
+          "title": "Speed"
+        },
+        "lang": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional per-scene Kokoro language code override (e.g. 'en-us', 'en-gb'). Auto-detected when omitted.",
+          "title": "Lang"
+        }
+      },
+      "required": [
+        "id",
+        "template",
+        "narration",
+        "headline"
+      ],
+      "title": "Scene",
+      "type": "object"
+    }
+  },
+  "description": "Top-level storyboard driving TTS audio synthesis and Remotion rendering.",
+  "properties": {
+    "title": {
+      "description": "Paper or video title.",
+      "maxLength": 180,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "authors_short": {
+      "description": "Short citation author line, e.g. 'Doe et al.'.",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Authors Short",
+      "type": "string"
+    },
+    "year": {
+      "description": "Publication year.",
+      "maximum": 2100,
+      "minimum": 1900,
+      "title": "Year",
+      "type": "integer"
+    },
+    "venue": {
+      "anyOf": [
+        {
+          "maxLength": 80,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional journal, conference, or preprint tag.",
+      "title": "Venue"
+    },
+    "accent_color": {
+      "default": "#38BDF8",
+      "description": "Primary accent hex color (#RRGGBB).",
+      "title": "Accent Color",
+      "type": "string"
+    },
+    "secondary_color": {
+      "default": "#A78BFA",
+      "description": "Secondary accent hex color (#RRGGBB) for ambient glow.",
+      "title": "Secondary Color",
+      "type": "string"
+    },
+    "voice": {
+      "default": "bm_daniel",
+      "description": "Kokoro-82M voice ID or weighted blend (default: 'bm_daniel', auto-selecting en-gb; e.g. 'af_heart', 'bm_george', 'am_fenrir:0.6,bm_george:0.4').",
+      "title": "Voice",
+      "type": "string"
+    },
+    "speed": {
+      "default": 1.0,
+      "description": "Default speech speed multiplier passed to Kokoro TTS.",
+      "maximum": 1.5,
+      "minimum": 0.6,
+      "title": "Speed",
+      "type": "number"
+    },
+    "lang": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional default Kokoro language code ('en-us' or 'en-gb'). Auto-inferred from primary voice prefix when omitted.",
+      "title": "Lang"
+    },
+    "pronunciation_map": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Paper-specific TTS phonetic overrides merged atop 01_data/pronunciation.json (captions keep exact scientific spelling).",
+      "title": "Pronunciation Map",
+      "type": "object"
+    },
+    "scenes": {
+      "description": "Ordered sequence of explainer scenes.",
+      "items": {
+        "$ref": "#/$defs/Scene"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Scenes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "title",
+    "authors_short",
+    "year",
+    "scenes"
+  ],
+  "title": "Storyboard",
+  "type": "object"
+}

@@ -1,0 +1,42 @@
+# Input manuscripts (keep directory placeholder only)
+01_data/pdfs/*
+!01_data/pdfs/.gitkeep
+
+# Downloaded TTS model weights
+01_data/models/
+
+# Optional user-added background music (keep bundled CC0 procedural loop & docs)
+01_data/bgm/*.mp3
+01_data/bgm/*.wav
+01_data/bgm/*.flac
+01_data/bgm/*.m4a
+!01_data/bgm/dark_ambient_loop.mp3
+!01_data/bgm/SOURCES.md
+!01_data/bgm/.gitkeep
+
+# Generated pipeline outputs and voice auditions
+04_results/*
+!04_results/.gitkeep
+
+# Node / Remotion dependencies and render outputs
+02_scripts/remotion_studio/node_modules/
+02_scripts/remotion_studio/out/
+02_scripts/remotion_studio/.remotion/
+02_scripts/remotion_studio/public/_render_jobs/
+
+# Python caches & environment tooling
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS, editor, and temporary files
+.DS_Store
+Thumbs.db
+*.tmp
+*.temp
+*.log
+*.swp
+*~

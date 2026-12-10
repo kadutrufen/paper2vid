@@ -1,0 +1,28 @@
+{
+  "name": "paper2vid-remotion-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dark-mode 2D/2.5D motion-graphics renderer for scientific paper explainer videos",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts PaperExplainer out/video.mp4",
+    "typecheck": "tsc --noEmit",
+    "browser:ensure": "remotion browser ensure"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.1.0",
+    "@fontsource/jetbrains-mono": "^5.1.0",
+    "@remotion/cli": "4.0.549",
+    "@remotion/tailwind": "4.0.549",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "4.0.549"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2"
+  }
+}
