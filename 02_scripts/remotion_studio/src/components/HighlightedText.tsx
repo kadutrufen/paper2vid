@@ -8,6 +8,7 @@ interface HighlightedTextProps {
   accent: string;
   pill?: boolean;
   delayFrames?: number;
+  immediate?: boolean;
 }
 
 function escapeRegex(value: string): string {
@@ -20,6 +21,7 @@ export const HighlightedText: React.FC<HighlightedTextProps> = ({
   accent,
   pill = true,
   delayFrames = 10,
+  immediate = false,
 }) => {
   const frame = useCurrentFrame();
   const validTerms = (terms || [])
@@ -35,10 +37,12 @@ export const HighlightedText: React.FC<HighlightedTextProps> = ({
   const segments = text.split(pattern);
   const lowerSet = new Set(validTerms.map((t) => t.toLowerCase()));
 
-  const reveal = interpolate(frame, [delayFrames, delayFrames + 14], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const reveal = immediate
+    ? 1
+    : interpolate(frame, [delayFrames, delayFrames + 12], [0, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
 
   return (
     <>

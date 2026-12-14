@@ -6,11 +6,24 @@ export type SceneTemplate =
   | "key_metrics"
   | "outro";
 
+export type TransitionType = "bloom_flash" | "zoom_push" | "slide_pan" | "cross_fade";
+export type CameraMotionType = "slow_push" | "drift_pan" | "focus_zoom" | "none";
+
+export interface BulletItem {
+  text: string;
+  trigger_word?: string | null;
+  trigger_occurrence?: number | null;
+}
+
+export type BulletEntry = string | BulletItem;
+
 export interface MetricItem {
   label: string;
   value: string;
   delta?: string | null;
   context?: string | null;
+  trigger_word?: string | null;
+  trigger_occurrence?: number | null;
 }
 
 export interface SceneData {
@@ -20,14 +33,24 @@ export interface SceneData {
   narration: string;
   headline: string;
   subheadline?: string | null;
-  bullets: string[];
+  bullets: BulletEntry[];
+  shift_trigger_word?: string | null;
+  shift_trigger_occurrence?: number | null;
   metrics: MetricItem[];
   figure_path?: string | null;
   figure_caption?: string | null;
   callout?: string | null;
   callout_point?: [number, number] | null;
+  callout_trigger_word?: string | null;
+  callout_trigger_occurrence?: number | null;
+  transition?: TransitionType | null;
+  camera_motion?: CameraMotionType | null;
   highlight_terms: string[];
+  tts_backend?: "kokoro" | "chatterbox" | "f5" | null;
   voice?: string | null;
+  voice_ref?: string | null;
+  exaggeration?: number | null;
+  cfg_weight?: number | null;
   speed?: number | null;
   lang?: string | null;
 }
@@ -39,7 +62,11 @@ export interface StoryboardData {
   venue?: string | null;
   accent_color: string;
   secondary_color?: string;
+  tts_backend?: "kokoro" | "chatterbox" | "f5";
   voice?: string;
+  voice_ref?: string | null;
+  exaggeration?: number | null;
+  cfg_weight?: number | null;
   speed?: number;
   lang?: string | null;
   pronunciation_map?: Record<string, string>;
@@ -89,6 +116,21 @@ export interface TimingData {
 export interface SfxConfig {
   transition?: string | null;
   metricPop?: string | null;
+  bloomRiser?: string | null;
+  cardTick?: string | null;
+  calloutLock?: string | null;
+}
+
+export interface SceneStageProps {
+  sceneTiming: SceneTiming;
+  sceneIndex: number;
+  contentDurationFrames: number;
+  isFirstScene: boolean;
+  isLastScene: boolean;
+  incomingTransition: TransitionType;
+  outgoingTransition: TransitionType | null;
+  cameraMotion: CameraMotionType;
+  sfx?: SfxConfig;
 }
 
 export interface PaperExplainerProps {

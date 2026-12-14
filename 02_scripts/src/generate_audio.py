@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Stage 3: Synthesize Kokoro-82M narration (with voice blending, auto-lang, pronunciation overrides,
-two-pass -16 LUFS loudnorm, optional ducked BGM mix) and align word timestamps via faster-whisper."""
+"""Stage 3: Synthesize scene narration via pluggable TTS backends (`kokoro` CPU default or isolated
+GPU `chatterbox`/`f5` worker), apply TTS-only pronunciation overrides with canonical caption
+restoration, master with two-pass -16 LUFS loudnorm, and align word timestamps via faster-whisper."""
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import difflib
 import json
-import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,10 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src import (
+    DATA_DIR,
     DEFAULT_BGM_DUCK_DB,
+    DEFAULT_CHATTERBOX_CFG_WEIGHT,
+    DEFAULT_CHATTERBOX_EXAGGERATION,
     DEFAULT_FPS,
     DEFAULT_LEAD_SEC,
     DEFAULT_MODEL_DIR,
@@ -37,112 +41,140 @@ from src import (
     DEFAULT_TARGET_LRA,
     DEFAULT_TARGET_LUFS,
     DEFAULT_TARGET_TP,
+    DEFAULT_VOICE,
+    DEFAULT_VOICES_DIR,
     DEFAULT_WHISPER_MODEL,
+    PROJECT_ROOT,
 )
 from src.storyboard_schema import load_storyboard
+from src.tts_backends import (
+    SceneSynthesisRequest,
+    chunk_text_for_backend,
+    create_tts_backend,
+    find_ffmpeg,
+    infer_lang_for_voice,
+    normalize_scene_rms,
+    parse_voice_spec,
+    resample_audio,
+    resolve_voice_style,
+    trim_edge_silence,
+)
 
-SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+__all__ = [
+    "apply_pronunciation_map",
+    "check_transcript_fidelity",
+    "find_ffmpeg",
+    "generate_audio_and_timing",
+    "infer_lang_for_voice",
+    "load_pronunciation_map",
+    "master_loudnorm",
+    "mix_bgm",
+    "parse_voice_spec",
+    "resample_audio",
+    "resolve_voice_style",
+    "synthesize_text",
+]
+
 LOUDNORM_JSON_RE = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.DOTALL)
 OUTER_PUNCT_RE = re.compile(r"^([^A-Za-z0-9%+µμ<>]*)(.*?)([^A-Za-z0-9%µμ<>]*)$")
 
-
-def find_ffmpeg() -> str:
-    """Resolve ffmpeg preferring the active Python environment's bin directory."""
-    py_bin = str(Path(sys.executable).resolve().parent)
-    search_path = f"{py_bin}:{os.environ.get('PATH', '')}"
-    exe = shutil.which("ffmpeg", path=search_path)
-    if not exe:
-        raise RuntimeError("Could not locate `ffmpeg` on PATH. Activate the `paper2vid` conda environment.")
-    return exe
-
-
-def parse_voice_spec(spec: str) -> list[tuple[str, float]]:
-    """Parse 'voice_id' or weighted blend 'voice1:0.6,voice2:0.4' with normalized weights summing to 1."""
-    raw = spec.strip()
-    if not raw:
-        raise ValueError("Voice specification cannot be empty.")
-    entries: list[tuple[str, float]] = []
-    for part in raw.split(","):
-        item = part.strip()
-        if not item:
-            continue
-        if ":" in item:
-            name_str, weight_str = item.split(":", 1)
-            name = name_str.strip()
-            try:
-                weight = float(weight_str.strip())
-            except ValueError as exc:
-                raise ValueError(f"Invalid voice weight in '{item}' (from '{spec}').") from exc
-        else:
-            name = item
-            weight = 1.0
-        if not name:
-            raise ValueError(f"Missing voice name in '{spec}'.")
-        if weight <= 0:
-            raise ValueError(f"Voice weight must be positive for '{name}', got {weight}.")
-        entries.append((name, weight))
-
-    if not entries:
-        raise ValueError(f"No valid voices parsed from '{spec}'.")
-    total = sum(w for _, w in entries)
-    return [(name, w / total) for name, w in entries]
-
-
-def infer_lang_for_voice(spec: str, override: str | None = None) -> str:
-    """Select en-gb for British primary voices (bf_/bm_) and en-us for American voices (af_/am_)."""
-    if override:
-        return override.strip().lower()
-    entries = parse_voice_spec(spec)
-    primary_name = max(entries, key=lambda item: item[1])[0].lower()
-    if primary_name.startswith(("bf_", "bm_")):
-        return "en-gb"
-    if primary_name.startswith(("af_", "am_")):
-        return "en-us"
-    prefix_map = {
-        "ef_": "es",
-        "em_": "es",
-        "ff_": "fr-fr",
-        "hf_": "hi",
-        "hm_": "hi",
-        "if_": "it",
-        "im_": "it",
-        "jf_": "ja",
-        "jm_": "ja",
-        "pf_": "pt-br",
-        "pm_": "pt-br",
-        "zf_": "cmn",
-        "zm_": "cmn",
+_SANITY_STOPWORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
+        "in", "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was",
+        "were", "with", "so", "yet", "now", "too",
     }
-    for prefix, code in prefix_map.items():
-        if primary_name.startswith(prefix):
-            return code
-    return "en-us"
+)
+_NUMBER_WORD_MAP = {
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+    "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+    "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14", "fifteen": "15",
+    "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "20",
+    "thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70",
+    "eighty": "80", "ninety": "90",
+}
+_UK_US_MAP = {
+    "analysed": "analyzed", "analyse": "analyze", "behaviour": "behavior",
+    "centres": "centers", "centre": "center", "colour": "color", "favour": "favor",
+    "haemorrhage": "hemorrhage", "labelled": "labeled", "litre": "liter",
+    "metres": "meters", "metre": "meter", "modelling": "modeling", "modelled": "modeled",
+    "oedema": "edema", "organisation": "organization", "randomised": "randomized",
+    "randomise": "randomize", "signalling": "signaling", "signalled": "signaled",
+    "trialled": "trialed", "tumour": "tumor",
+}
 
 
-def resolve_voice_style(kokoro: Kokoro, spec: str) -> str | np.ndarray:
-    """Return a single validated voice ID or a magnitude-preserving normalized weighted style vector."""
-    entries = parse_voice_spec(spec)
-    available = set(kokoro.get_voices()) if hasattr(kokoro, "get_voices") else set()
-    for name, _ in entries:
-        if available and name not in available:
-            sample = ", ".join(sorted(v for v in available if v.startswith(("af_", "am_", "bf_", "bm_")))[:16])
-            raise ValueError(f"Unknown Kokoro voice '{name}'. Available English examples: {sample} ...")
+def _canonicalize_for_diff(raw: str) -> list[str]:
+    """Normalize text into comparable lowercase words, smoothing UK/US spelling and simple numeric forms."""
+    text = raw.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    text = text.replace("%", " percent ").replace("=", " equals ").replace("<", " less than ").replace(">", " greater than ")
+    text = text.replace("cm²", " square centimeters ")
+    text = re.sub(r"[\u2014\u2013/\-]", " ", text.lower())
+    out: list[str] = []
+    for tok in re.findall(r"[a-z0-9]+(?:\.[0-9]+)?(?:'[a-z]+)?", text):
+        if re.fullmatch(r"\d+\.0+", tok):
+            tok = tok.split(".", 1)[0]
+        tok = _NUMBER_WORD_MAP.get(tok, tok)
+        tok = _UK_US_MAP.get(tok, tok)
+        if len(tok) > 5 and tok.endswith(("ised", "ising", "isation")):
+            tok = tok.replace("ised", "ized").replace("ising", "izing").replace("isation", "ization")
+        out.append(tok)
+    return out
 
-    if len(entries) == 1:
-        return entries[0][0]
 
-    blended: np.ndarray | None = None
-    target_norm: np.ndarray | None = None
-    for name, weight in entries:
-        style = np.asarray(kokoro.get_voice_style(name), dtype=np.float32)
-        slice_norm = np.linalg.norm(style, axis=-1, keepdims=True)
-        blended = (weight * style) if blended is None else (blended + weight * style)
-        target_norm = (weight * slice_norm) if target_norm is None else (target_norm + weight * slice_norm)
+def _is_content_span(tokens: list[str]) -> bool:
+    return any((any(ch.isdigit() for ch in t) or (len(t) >= 3 and t not in _SANITY_STOPWORDS)) for t in tokens)
 
-    assert blended is not None and target_norm is not None
-    cur_norm = np.linalg.norm(blended, axis=-1, keepdims=True)
-    scale = np.where(cur_norm > 1e-8, target_norm / np.maximum(cur_norm, 1e-8), 1.0)
-    return (blended * scale).astype(np.float32)
+
+def check_transcript_fidelity(
+    expected_text: str,
+    aligned_words: list[dict[str, Any]],
+    scene_id: str,
+    applied_pairs: list[tuple[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Compare canonical scene narration vs. Whisper transcript and return suspicious content-word diffs."""
+    exp_tokens = _canonicalize_for_diff(expected_text)
+    got_tokens: list[str] = []
+    got_frames: list[int] = []
+    for entry in aligned_words:
+        sub = _canonicalize_for_diff(str(entry.get("word", "")))
+        frame = int(entry.get("start_frame", 0))
+        for tok in sub:
+            got_tokens.append(tok)
+            got_frames.append(frame)
+
+    # Allow phonetic target strings from pronunciation_map when Whisper kept the respelled output
+    pron_equivalents: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
+    for canonical, spoken in applied_pairs or []:
+        c_toks = tuple(_canonicalize_for_diff(canonical))
+        s_toks = tuple(_canonicalize_for_diff(spoken))
+        if c_toks and s_toks:
+            pron_equivalents.add((c_toks, s_toks))
+
+    matcher = difflib.SequenceMatcher(None, exp_tokens, got_tokens, autojunk=False)
+    issues: list[dict[str, Any]] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        exp_span = exp_tokens[i1:i2]
+        got_span = got_tokens[j1:j2]
+        if (tuple(exp_span), tuple(got_span)) in pron_equivalents:
+            continue
+        if "".join(exp_span) == "".join(got_span):
+            continue
+        if not (_is_content_span(exp_span) or _is_content_span(got_span)):
+            continue
+        approx_frame = got_frames[min(j1, len(got_frames) - 1)] if got_frames else 0
+        issues.append(
+            {
+                "scene_id": scene_id,
+                "kind": tag,
+                "expected": " ".join(exp_span) if exp_span else "<none>",
+                "heard": " ".join(got_span) if got_span else "<omitted>",
+                "frame": approx_frame,
+            }
+        )
+    return issues
 
 
 def load_pronunciation_map(
@@ -209,8 +241,6 @@ def _restore_canonical_spelling(
             phrase_rules.append((spoken_tokens, canonical))
     phrase_rules.sort(key=lambda item: len(item[0]), reverse=True)
 
-    # Flatten each word into hyphen-split subtokens referencing its source word index so multi-word
-    # expansions match whether Whisper emits spaces ("state of the art") or hyphens ("state-of-the-art").
     word_subs = [split_subtokens(w["word"]) for w in words]
 
     restored: list[dict[str, Any]] = []
@@ -245,83 +275,6 @@ def _restore_canonical_spelling(
     return restored
 
 
-def _chunk_narration(text: str, max_chars: int = 340) -> list[str]:
-    """Split long narration cleanly on sentence boundaries inside Kokoro's phoneme window."""
-    cleaned = re.sub(r"\s+", " ", text).strip()
-    if len(cleaned) <= max_chars:
-        return [cleaned]
-    sentences = SENTENCE_SPLIT_RE.split(cleaned)
-    chunks: list[str] = []
-    current = ""
-    for sent in sentences:
-        if not sent:
-            continue
-        if len(current) + len(sent) + 1 <= max_chars:
-            current = f"{current} {sent}".strip()
-        else:
-            if current:
-                chunks.append(current)
-            if len(sent) <= max_chars:
-                current = sent
-            else:
-                clauses = re.split(r"(?<=[,;:])\s+", sent)
-                sub = ""
-                for clause in clauses:
-                    if len(sub) + len(clause) + 1 <= max_chars:
-                        sub = f"{sub} {clause}".strip()
-                    else:
-                        if sub:
-                            chunks.append(sub)
-                        sub = clause
-                current = sub
-    if current:
-        chunks.append(current)
-    return chunks or [cleaned]
-
-
-def _normalize_scene_rms(samples: np.ndarray, target_rms: float = 0.14, peak_limit: float = 0.92) -> np.ndarray:
-    """Level inter-scene loudness prior to concatenation and final two-pass EBU R128 mastering."""
-    arr = np.asarray(samples, dtype=np.float32)
-    if arr.ndim > 1:
-        arr = arr.mean(axis=1)
-    if arr.size == 0:
-        return arr
-    rms = float(np.sqrt(np.mean(np.square(arr))))
-    if rms > 1e-6:
-        arr = arr * (target_rms / rms)
-    peak = float(np.max(np.abs(arr)))
-    if peak > peak_limit:
-        arr = arr * (peak_limit / peak)
-    return np.clip(arr, -1.0, 1.0)
-
-
-def _trim_edge_silence(samples: np.ndarray, sr: int, threshold: float = 0.004, pad_sec: float = 0.04) -> np.ndarray:
-    if samples.size == 0:
-        return samples
-    active = np.flatnonzero(np.abs(samples) > threshold)
-    if active.size == 0:
-        return samples
-    pad = int(round(pad_sec * sr))
-    start = max(0, int(active[0]) - pad)
-    end = min(samples.size, int(active[-1]) + pad)
-    return samples[start:end]
-
-
-def resample_audio(samples: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
-    """Band-limited FFT resampling for clean rate conversion (e.g. 24 kHz -> 16 kHz) without PyAV."""
-    arr = np.asarray(samples, dtype=np.float32)
-    if src_sr == dst_sr or arr.size == 0:
-        return arr
-    target_len = max(1, int(round(arr.size * (dst_sr / float(src_sr)))))
-    spectrum = np.fft.rfft(arr)
-    target_bins = target_len // 2 + 1
-    out_spec = np.zeros(target_bins, dtype=spectrum.dtype)
-    copy_bins = min(spectrum.size, target_bins)
-    out_spec[:copy_bins] = spectrum[:copy_bins]
-    resampled = np.fft.irfft(out_spec, n=target_len) * (target_len / float(arr.size))
-    return resampled.astype(np.float32)
-
-
 def synthesize_text(
     kokoro: Kokoro,
     text: str,
@@ -331,22 +284,22 @@ def synthesize_text(
     target_sr: int = DEFAULT_SAMPLE_RATE,
     pron_map: dict[str, str] | None = None,
 ) -> tuple[np.ndarray, str, str, list[tuple[str, str]]]:
-    """Synthesize normalized mono float32 waveform for a text string using voice spec/blend + pronunciation map."""
+    """Direct single-utterance Kokoro synthesis helper (used by audition_voices.py)."""
     resolved_lang = infer_lang_for_voice(voice_spec, lang)
     voice_style = resolve_voice_style(kokoro, voice_spec)
     tts_text, applied_pairs = apply_pronunciation_map(text, pron_map or {})
-    chunks = _chunk_narration(tts_text)
+    chunks = chunk_text_for_backend(tts_text, backend="kokoro")
     rendered: list[np.ndarray] = []
     gap = np.zeros(int(round(0.11 * target_sr)), dtype=np.float32)
     for idx, chunk in enumerate(chunks):
         samples, sr = kokoro.create(chunk, voice=voice_style, speed=speed, lang=resolved_lang)
         samples = resample_audio(np.asarray(samples, dtype=np.float32), int(sr), target_sr)
-        samples = _trim_edge_silence(samples, target_sr)
+        samples = trim_edge_silence(samples, target_sr)
         rendered.append(samples)
         if idx < len(chunks) - 1:
             rendered.append(gap)
     merged = np.concatenate(rendered) if rendered else np.zeros(target_sr, dtype=np.float32)
-    return _normalize_scene_rms(merged), resolved_lang, tts_text, applied_pairs
+    return normalize_scene_rms(merged), resolved_lang, tts_text, applied_pairs
 
 
 def master_loudnorm(
@@ -356,7 +309,7 @@ def master_loudnorm(
     target_tp: float = DEFAULT_TARGET_TP,
     target_lra: float = DEFAULT_TARGET_LRA,
     expected_samples: int | None = None,
-) -> dict[str, float]:
+) -> dict[str, Any]:
     """Apply two-pass FFmpeg EBU R128 loudness normalization in place, targeting -16 LUFS / -1.5 dBTP."""
     ffmpeg = find_ffmpeg()
     wav_path = wav_path.expanduser().resolve()
@@ -462,8 +415,6 @@ def mix_bgm(
     fade_out = min(fade_out_sec, dur * 0.35)
     fade_out_start = max(0.0, dur - fade_out)
 
-    # Normalize BGM loudness to match narration reference, then duck by duck_db (default -28 dB).
-    # `pan=stereo` with 0.7071 (-3 dB) preserves mono integrated LUFS across stereo output channels.
     filter_complex = (
         f"[0:a]aformat=sample_rates=48000:channel_layouts=mono,"
         f"pan=stereo|c0=0.707107*c0|c1=0.707107*c0[vox];"
@@ -560,7 +511,10 @@ def _align_scene_words(
                 end_s = max_end
             start_frame = int(round(start_s * fps))
             end_frame = max(start_frame + 1, int(round(end_s * fps)))
-            if words and (token.startswith(("-", "'", "’", "%", ",", ".", "!", "?", ";", ":")) or words[-1]["word"].endswith("-")):
+            if words and (
+                token.startswith(("-", "'", "’", "%", ",", ".", "!", "?", ";", ":"))
+                or words[-1]["word"].endswith("-")
+            ):
                 words[-1]["word"] = f"{words[-1]['word']}{token}"
                 words[-1]["end_sec"] = round(max(words[-1]["end_sec"], end_s), 4)
                 words[-1]["end_frame"] = max(words[-1]["end_frame"], end_frame)
@@ -605,9 +559,16 @@ def generate_audio_and_timing(
     output_dir: Path,
     model_dir: Path = DEFAULT_MODEL_DIR,
     pronunciation_path: Path | None = DEFAULT_PRONUNCIATION_PATH,
+    tts_backend: str | None = None,
+    tts_python: Path | str | None = None,
+    tts_device: str = "auto",
     voice: str | None = None,
+    voice_ref: str | None = None,
+    exaggeration: float | None = None,
+    cfg_weight: float | None = None,
     speed: float | None = None,
     lang: str | None = None,
+    seed: int = 42,
     pause_sec: float = DEFAULT_PAUSE_SEC,
     lead_sec: float = DEFAULT_LEAD_SEC,
     tail_sec: float = DEFAULT_TAIL_SEC,
@@ -617,66 +578,113 @@ def generate_audio_and_timing(
     whisper_model_name: str = DEFAULT_WHISPER_MODEL,
     device: str = "auto",
 ) -> Path:
-    """Synthesize per-scene Kokoro audio, concatenate, master to -16 LUFS, and align word timestamps."""
+    """Synthesize per-scene audio using the configured TTS backend(s), master to -16 LUFS, and align words."""
+    storyboard_path = storyboard_path.expanduser().resolve()
     sb = load_storyboard(storyboard_path)
+    default_backend = (tts_backend or sb.tts_backend).strip().lower()
     default_voice = voice or sb.voice
+    default_voice_ref = voice_ref if voice_ref is not None else sb.voice_ref
+    default_exag = (
+        exaggeration
+        if exaggeration is not None
+        else (sb.exaggeration if sb.exaggeration is not None else DEFAULT_CHATTERBOX_EXAGGERATION)
+    )
+    default_cfg = (
+        cfg_weight
+        if cfg_weight is not None
+        else (sb.cfg_weight if sb.cfg_weight is not None else DEFAULT_CHATTERBOX_CFG_WEIGHT)
+    )
     default_speed = speed if speed is not None else sb.speed
     default_lang = lang if lang is not None else sb.lang
     merged_pron = load_pronunciation_map(pronunciation_path, sb.pronunciation_map)
-
-    model_dir = model_dir.expanduser().resolve()
-    onnx_path = model_dir / "kokoro-v1.0.onnx"
-    voices_path = model_dir / "voices-v1.0.bin"
-    if not onnx_path.is_file() or not voices_path.is_file():
-        raise FileNotFoundError(
-            f"Kokoro v1.0 model files not found in {model_dir}. "
-            "Expected kokoro-v1.0.onnx and voices-v1.0.bin."
-        )
 
     output_dir = output_dir.expanduser().resolve()
     audio_dir = output_dir / "audio"
     scenes_audio_dir = audio_dir / "scenes"
     scenes_audio_dir.mkdir(parents=True, exist_ok=True)
+    search_roots = [output_dir, storyboard_path.parent, PROJECT_ROOT, DATA_DIR, DEFAULT_VOICES_DIR]
 
     t0 = time.perf_counter()
-    resolved_default_lang = infer_lang_for_voice(default_voice, default_lang)
-    print(
-        f"[generate_audio] Loading Kokoro-82M from {model_dir} "
-        f"(voice={default_voice}, lang={resolved_default_lang}, speed={default_speed}, "
-        f"pron_terms={len(merged_pron)})..."
-    )
-    kokoro = Kokoro(str(onnx_path), str(voices_path))
+    requests_by_backend: dict[str, list[SceneSynthesisRequest]] = defaultdict(list)
+    scene_meta: list[dict[str, Any]] = []
 
-    scene_records: list[dict[str, Any]] = []
     for idx, scene in enumerate(sb.scenes):
+        sc_backend = (scene.tts_backend or default_backend).strip().lower()
         sc_voice = scene.voice or default_voice
+        sc_voice_ref = scene.voice_ref if scene.voice_ref is not None else default_voice_ref
+        sc_exag = scene.exaggeration if scene.exaggeration is not None else default_exag
+        sc_cfg = scene.cfg_weight if scene.cfg_weight is not None else default_cfg
         sc_speed = scene.speed if scene.speed is not None else default_speed
         sc_lang_override = scene.lang if scene.lang is not None else (default_lang if scene.voice is None else None)
-        samples, sc_lang, tts_text, applied_pairs = synthesize_text(
-            kokoro=kokoro,
-            text=scene.narration,
-            voice_spec=sc_voice,
+        tts_text, applied_pairs = apply_pronunciation_map(scene.narration, merged_pron)
+        req = SceneSynthesisRequest(
+            index=idx,
+            scene_id=scene.id,
+            backend=sc_backend,
+            tts_text=tts_text,
+            voice=sc_voice,
             speed=sc_speed,
             lang=sc_lang_override,
-            target_sr=sample_rate,
-            pron_map=merged_pron,
+            voice_ref=sc_voice_ref,
+            exaggeration=sc_exag if sc_backend == "chatterbox" else None,
+            cfg_weight=sc_cfg if sc_backend in ("chatterbox", "f5") else None,
+            seed=seed + idx * 100,
         )
-        scene_wav = scenes_audio_dir / f"{idx:02d}_{scene.id}.wav"
+        requests_by_backend[sc_backend].append(req)
+        scene_meta.append({"scene": scene, "req": req, "applied_pairs": applied_pairs})
+
+    print(
+        f"[generate_audio] Synthesizing {len(sb.scenes)} scene(s) "
+        f"(default_backend={default_backend}, backends={sorted(requests_by_backend.keys())}, "
+        f"pron_terms={len(merged_pron)})..."
+    )
+
+    waveforms: dict[int, np.ndarray] = {}
+    resolved_langs: dict[int, str] = {}
+    backend_telemetry: dict[str, Any] = {}
+    for backend_name, backend_reqs in requests_by_backend.items():
+        backend = create_tts_backend(
+            backend_name=backend_name,
+            model_dir=model_dir,
+            tts_python=tts_python,
+            tts_device=tts_device,
+            search_roots=search_roots,
+        )
+        batch_out = backend.synthesize_batch(backend_reqs, target_sr=sample_rate)
+        waveforms.update(batch_out.waveforms)
+        resolved_langs.update(batch_out.resolved_langs)
+        backend_telemetry[backend_name] = batch_out.metadata
+
+    scene_records: list[dict[str, Any]] = []
+    for item in scene_meta:
+        scene = item["scene"]
+        req = item["req"]
+        samples = waveforms[req.index]
+        sc_lang = resolved_langs[req.index]
+        scene_wav = scenes_audio_dir / f"{req.index:02d}_{scene.id}.wav"
         sf.write(str(scene_wav), samples, sample_rate, subtype="PCM_16")
+        dur_s = samples.size / float(sample_rate)
+        n_words = max(1, len(scene.narration.split()))
+        wpm = (n_words / max(0.05, dur_s)) * 60.0
+        note = f", rewrites={len(item['applied_pairs'])}" if item["applied_pairs"] else ""
+        if req.backend == "kokoro":
+            detail = f"kokoro:{req.voice}/{sc_lang} @ {req.speed}x"
+        else:
+            ref_tag = Path(req.voice_ref).name if req.voice_ref else "builtin"
+            detail = f"{req.backend}:{ref_tag} exag={req.exaggeration} cfg={req.cfg_weight}"
+            if abs(req.speed - 1.0) > 0.01:
+                detail += f" @ {req.speed}x"
+        print(f"  - scene {req.index:02d} ({scene.id}): {dur_s:.2f}s (~{wpm:.0f} WPM) [{detail}{note}]")
         scene_records.append(
             {
                 "scene": scene,
+                "req": req,
                 "wav": scene_wav,
                 "samples": samples,
-                "voice": sc_voice,
                 "lang": sc_lang,
-                "speed": sc_speed,
-                "tts_text": tts_text,
-                "applied_pairs": applied_pairs,
+                "applied_pairs": item["applied_pairs"],
             }
         )
-        note = f", rewrites={len(applied_pairs)}" if applied_pairs else ""
-        print(f"  - scene {idx:02d} ({scene.id}): {samples.size / sample_rate:.2f}s [{sc_voice} / {sc_lang} @ {sc_speed}x{note}]")
 
     lead_samples = int(round(lead_sec * sample_rate))
     pause_samples = int(round(pause_sec * sample_rate))
@@ -732,6 +740,7 @@ def generate_audio_and_timing(
 
     for idx, rec in enumerate(scene_records):
         scene = rec["scene"]
+        req = rec["req"]
         samples = rec["samples"]
         speech_start, speech_end = speech_spans[idx]
         if idx == 0:
@@ -760,16 +769,35 @@ def generate_audio_and_timing(
             scene_id=scene.id,
         )
         all_words.extend(words)
+        transcript_warnings = check_transcript_fidelity(
+            expected_text=scene.narration,
+            aligned_words=words,
+            scene_id=scene.id,
+            applied_pairs=rec["applied_pairs"],
+        )
+        if transcript_warnings:
+            summary = "; ".join(
+                f"'{w['expected']}' -> '{w['heard']}' (@f{w['frame']})" for w in transcript_warnings[:8]
+            )
+            extra = f" (+{len(transcript_warnings) - 8} more)" if len(transcript_warnings) > 8 else ""
+            print(
+                f"[generate_audio] WARNING transcript diff in scene '{scene.id}' [{req.backend}]: {summary}{extra}",
+                file=sys.stderr,
+            )
         scenes_timing.append(
             {
                 "id": scene.id,
                 "index": idx,
                 "template": scene.template,
-                "voice": rec["voice"],
+                "tts_backend": req.backend,
+                "voice": req.voice if req.backend == "kokoro" else (req.voice_ref or f"{req.backend}_builtin"),
+                "voice_ref": req.voice_ref,
+                "exaggeration": req.exaggeration,
+                "cfg_weight": req.cfg_weight,
                 "lang": rec["lang"],
-                "speed": rec["speed"],
+                "speed": req.speed,
                 "audio_file": str(rec["wav"].relative_to(output_dir)),
-                "tts_text": rec["tts_text"],
+                "tts_text": req.tts_text,
                 "start_sec": round(seg_start, 4),
                 "end_sec": round(seg_end, 4),
                 "speech_start_sec": round(speech_start, 4),
@@ -779,15 +807,24 @@ def generate_audio_and_timing(
                 "end_frame": end_frame,
                 "duration_frames": end_frame - start_frame,
                 "word_count": len(words),
+                "transcript_warnings": transcript_warnings,
                 "words": words,
             }
         )
 
     whisper_elapsed = time.perf_counter() - t1
+    resolved_default_lang = (
+        infer_lang_for_voice(default_voice, default_lang) if default_backend == "kokoro" else (default_lang or "en")
+    )
     timing_payload = {
         "fps": fps,
         "sample_rate": sample_rate,
-        "voice": default_voice,
+        "tts_backend": default_backend,
+        "tts_backends_used": backend_telemetry,
+        "voice": default_voice if default_backend == "kokoro" else (default_voice_ref or f"{default_backend}_builtin"),
+        "voice_ref": default_voice_ref,
+        "exaggeration": default_exag if default_backend == "chatterbox" else None,
+        "cfg_weight": default_cfg if default_backend in ("chatterbox", "f5") else None,
         "speed": default_speed,
         "lang": resolved_default_lang,
         "pause_sec": pause_sec,
@@ -811,9 +848,22 @@ def generate_audio_and_timing(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate mastered Kokoro TTS narration and Whisper word timestamps.")
+    parser = argparse.ArgumentParser(description="Generate mastered TTS narration and Whisper word timestamps.")
     parser.add_argument("--storyboard", required=True, type=Path, help="Path to storyboard.json.")
     parser.add_argument("--output-dir", required=True, type=Path, help="Paper results directory (e.g. 04_results/<paper_id>).")
+    parser.add_argument(
+        "--tts-backend",
+        default=None,
+        choices=["kokoro", "chatterbox", "f5"],
+        help="TTS backend override (default: storyboard setting, usually 'kokoro').",
+    )
+    parser.add_argument(
+        "--tts-python",
+        default=None,
+        type=Path,
+        help="Path to the isolated paper2vid-tts Python interpreter (auto-discovered if omitted).",
+    )
+    parser.add_argument("--tts-device", default="auto", choices=["auto", "cuda", "cpu"], help="GPU TTS worker device.")
     parser.add_argument("--model-dir", default=DEFAULT_MODEL_DIR, type=Path, help="Directory with Kokoro ONNX files.")
     parser.add_argument(
         "--pronunciation",
@@ -821,9 +871,27 @@ def main() -> None:
         type=Path,
         help="Base scientific pronunciation JSON (default: 01_data/pronunciation.json).",
     )
-    parser.add_argument("--voice", default=None, help="Voice ID or weighted blend (e.g. 'am_fenrir:0.6,bm_george:0.4').")
+    parser.add_argument(
+        "--voice",
+        default=None,
+        help=f"Kokoro voice ID or weighted blend (default: '{DEFAULT_VOICE}', auto en-us).",
+    )
+    parser.add_argument("--voice-ref", default=None, help="Optional 10-15s reference WAV for zero-shot GPU cloning.")
+    parser.add_argument(
+        "--exaggeration",
+        default=None,
+        type=float,
+        help=f"Chatterbox expressiveness weight (default: {DEFAULT_CHATTERBOX_EXAGGERATION:.2f}).",
+    )
+    parser.add_argument(
+        "--cfg-weight",
+        default=None,
+        type=float,
+        help=f"Chatterbox/F5 CFG pacing weight (default: {DEFAULT_CHATTERBOX_CFG_WEIGHT:.2f}).",
+    )
     parser.add_argument("--speed", default=None, type=float, help="Override speech speed multiplier.")
     parser.add_argument("--lang", default=None, help="Override Kokoro language code (auto en-gb/en-us by default).")
+    parser.add_argument("--seed", default=42, type=int, help="Base deterministic seed for GPU neural TTS.")
     parser.add_argument("--pause-sec", default=DEFAULT_PAUSE_SEC, type=float, help="Silence pause between scenes (sec).")
     parser.add_argument("--lead-sec", default=DEFAULT_LEAD_SEC, type=float, help="Leading silence before first scene (sec).")
     parser.add_argument("--tail-sec", default=DEFAULT_TAIL_SEC, type=float, help="Trailing silence after last scene (sec).")
@@ -838,9 +906,16 @@ def main() -> None:
         output_dir=args.output_dir,
         model_dir=args.model_dir,
         pronunciation_path=args.pronunciation,
+        tts_backend=args.tts_backend,
+        tts_python=args.tts_python,
+        tts_device=args.tts_device,
         voice=args.voice,
+        voice_ref=args.voice_ref,
+        exaggeration=args.exaggeration,
+        cfg_weight=args.cfg_weight,
         speed=args.speed,
         lang=args.lang,
+        seed=args.seed,
         pause_sec=args.pause_sec,
         lead_sec=args.lead_sec,
         tail_sec=args.tail_sec,

@@ -1,5 +1,43 @@
 {
   "$defs": {
+    "BulletItem": {
+      "description": "Structured bullet card/row entry supporting optional word-exact beat sync.",
+      "properties": {
+        "text": {
+          "description": "Bullet text (optionally 'Short Label: concise detail').",
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "trigger_word": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional word or short phrase matched case-insensitively against timing.json words in this scene.",
+          "title": "Trigger Word"
+        },
+        "trigger_occurrence": {
+          "default": 1,
+          "description": "1-based match occurrence when trigger_word appears multiple times in the scene.",
+          "minimum": 1,
+          "title": "Trigger Occurrence",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "BulletItem",
+      "type": "object"
+    },
     "MetricItem": {
       "description": "Single quantitative result displayed in a key_metrics card.",
       "properties": {
@@ -44,6 +82,28 @@
           "default": null,
           "description": "Optional brief explanation or benchmark.",
           "title": "Context"
+        },
+        "trigger_word": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional spoken anchor word/phrase starting this metric reveal and numeric count-up.",
+          "title": "Trigger Word"
+        },
+        "trigger_occurrence": {
+          "default": 1,
+          "description": "1-based match occurrence when trigger_word appears multiple times in the scene.",
+          "minimum": 1,
+          "title": "Trigger Occurrence",
+          "type": "integer"
         }
       },
       "required": [
@@ -118,12 +178,41 @@
           "title": "Subheadline"
         },
         "bullets": {
-          "description": "Bullet points for sota_cards (cards), gap_split (first half=gap vs second half=shift), figure_spotlight sidebar, or outro.",
+          "description": "Bullet strings (or {text, trigger_word, trigger_occurrence} objects for word-exact sync) for title_card pills, sota_cards, gap_split (first half=gap vs second half=shift), figure_spotlight sidebar, key_metrics notes, or outro takeaways.",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/BulletItem"
+              }
+            ]
           },
           "title": "Bullets",
           "type": "array"
+        },
+        "shift_trigger_word": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional anchor word/phrase firing the central divider arrow and right-pane shift in gap_split.",
+          "title": "Shift Trigger Word"
+        },
+        "shift_trigger_occurrence": {
+          "default": 1,
+          "description": "1-based occurrence index for shift_trigger_word in gap_split.",
+          "minimum": 1,
+          "title": "Shift Trigger Occurrence",
+          "type": "integer"
         },
         "metrics": {
           "description": "Quantitative cards used by key_metrics.",
@@ -197,6 +286,66 @@
           "description": "Optional normalized [x, y] anchor (0.0-1.0) inside the figure viewport for the callout reticle.",
           "title": "Callout Point"
         },
+        "callout_trigger_word": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional anchor word/phrase revealing the figure_spotlight beacon, leader line, KEY INSIGHT pill, and focus zoom.",
+          "title": "Callout Trigger Word"
+        },
+        "callout_trigger_occurrence": {
+          "default": 1,
+          "description": "1-based occurrence index for callout_trigger_word in figure_spotlight.",
+          "minimum": 1,
+          "title": "Callout Trigger Occurrence",
+          "type": "integer"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "enum": [
+                "bloom_flash",
+                "zoom_push",
+                "slide_pan",
+                "cross_fade"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional incoming transition ('bloom_flash', 'zoom_push', 'slide_pan', 'cross_fade'). Defaults to 'bloom_flash' on major narrative shifts.",
+          "title": "Transition"
+        },
+        "camera_motion": {
+          "anyOf": [
+            {
+              "enum": [
+                "slow_push",
+                "drift_pan",
+                "focus_zoom",
+                "none"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional continuous scene camera preset ('slow_push', 'drift_pan', 'focus_zoom', 'none').",
+          "title": "Camera Motion"
+        },
         "highlight_terms": {
           "description": "Important words or short phrases to highlight visually in text and captions.",
           "items": {
@@ -204,6 +353,24 @@
           },
           "title": "Highlight Terms",
           "type": "array"
+        },
+        "tts_backend": {
+          "anyOf": [
+            {
+              "enum": [
+                "kokoro",
+                "chatterbox",
+                "f5"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional per-scene TTS backend override ('kokoro', 'chatterbox', or 'f5').",
+          "title": "Tts Backend"
         },
         "voice": {
           "anyOf": [
@@ -217,6 +384,49 @@
           "default": null,
           "description": "Optional per-scene Kokoro voice ID or weighted blend (e.g. 'bm_george' or 'af_heart:0.65,af_bella:0.35').",
           "title": "Voice"
+        },
+        "voice_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional per-scene path to a 10-15s reference WAV (e.g. '01_data/voices/ref.wav') for zero-shot GPU voice cloning.",
+          "title": "Voice Ref"
+        },
+        "exaggeration": {
+          "anyOf": [
+            {
+              "maximum": 2.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional per-scene Chatterbox expressiveness override (pipeline default: 0.65, typical 0.40-0.70).",
+          "title": "Exaggeration"
+        },
+        "cfg_weight": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional per-scene Chatterbox CFG/pacing weight override (pipeline default: 0.35, lower = more deliberate/expressive).",
+          "title": "Cfg Weight"
         },
         "speed": {
           "anyOf": [
@@ -306,15 +516,69 @@
       "title": "Secondary Color",
       "type": "string"
     },
+    "tts_backend": {
+      "default": "kokoro",
+      "description": "TTS synthesis backend ('kokoro' fast CPU default, 'chatterbox' expressive GPU sidecar, or 'f5').",
+      "enum": [
+        "kokoro",
+        "chatterbox",
+        "f5"
+      ],
+      "title": "Tts Backend",
+      "type": "string"
+    },
     "voice": {
-      "default": "bm_daniel",
-      "description": "Kokoro-82M voice ID or weighted blend (default: 'bm_daniel', auto-selecting en-gb; e.g. 'af_heart', 'bm_george', 'am_fenrir:0.6,bm_george:0.4').",
+      "default": "af_heart:0.65,af_bella:0.35",
+      "description": "Kokoro-82M voice ID or weighted blend (default: 'af_heart:0.65,af_bella:0.35', auto-selecting en-us; shortlist: 'af_heart', 'af_bella', 'af_heart:0.65,af_bella:0.35', 'am_fenrir:0.6,bm_george:0.4').",
       "title": "Voice",
       "type": "string"
     },
+    "voice_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional default path to a 10-15s reference WAV inside 01_data/voices/ for zero-shot GPU TTS cloning.",
+      "title": "Voice Ref"
+    },
+    "exaggeration": {
+      "anyOf": [
+        {
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional default Chatterbox expressiveness control (pipeline default: 0.65, typical 0.40-0.70).",
+      "title": "Exaggeration"
+    },
+    "cfg_weight": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional default Chatterbox CFG/pacing guidance weight (pipeline default: 0.35, typical 0.35-0.55).",
+      "title": "Cfg Weight"
+    },
     "speed": {
       "default": 1.0,
-      "description": "Default speech speed multiplier passed to Kokoro TTS.",
+      "description": "Default speech speed multiplier.",
       "maximum": 1.5,
       "minimum": 0.6,
       "title": "Speed",

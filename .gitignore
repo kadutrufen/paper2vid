@@ -5,6 +5,13 @@
 # Downloaded TTS model weights
 01_data/models/
 
+# Optional user zero-shot voice reference clips (keep directory placeholder)
+01_data/voices/*.wav
+01_data/voices/*.mp3
+01_data/voices/*.flac
+01_data/voices/*.m4a
+!01_data/voices/.gitkeep
+
 # Optional user-added background music (keep bundled CC0 procedural loop & docs)
 01_data/bgm/*.mp3
 01_data/bgm/*.wav

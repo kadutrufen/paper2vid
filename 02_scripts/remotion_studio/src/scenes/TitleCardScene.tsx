@@ -1,56 +1,88 @@
-import React from "react";
-import { Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import React, { useMemo } from "react";
+import { Audio, Sequence, staticFile, useCurrentFrame } from "remotion";
 import { HighlightedText } from "../components/HighlightedText";
 import { KickerBadge, SceneFrame } from "../components/SceneFrame";
-import { SceneData, StoryboardData } from "../types";
+import { SceneData, SceneStageProps, StoryboardData } from "../types";
+import {
+  easeOutBack,
+  easeOutCubic,
+  easeOutExpo,
+  getBulletText,
+  resolveBulletBeats,
+} from "../utils/beatSync";
 import { rgba } from "../utils/color";
 
 interface TitleCardSceneProps {
   scene: SceneData;
   storyboard: StoryboardData;
+  stage: SceneStageProps;
   accent: string;
   secondary: string;
 }
 
 const WAVE_BARS = [0.35, 0.72, 0.52, 0.95, 0.64, 1.0, 0.48, 0.84, 0.42, 0.76, 0.58, 0.32];
 
+function resolveSfxUrl(src: string): string {
+  return /^(https?:|data:)/i.test(src) ? src : staticFile(src);
+}
+
 export const TitleCardScene: React.FC<TitleCardSceneProps> = ({
   scene,
   storyboard,
+  stage,
   accent,
   secondary,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const isOpener = stage.isFirstScene;
 
-  const titleSpring = spring({
-    frame: Math.max(0, frame - 5),
-    fps,
-    config: { damping: 18, stiffness: 130, mass: 0.9 },
-  });
-  const subSpring = spring({
-    frame: Math.max(0, frame - 14),
-    fps,
-    config: { damping: 20, stiffness: 140, mass: 0.85 },
-  });
-  const metaSpring = spring({
-    frame: Math.max(0, frame - 22),
-    fps,
-    config: { damping: 18, stiffness: 150, mass: 0.8 },
-  });
+  // Frame 0 on the opening scene renders headline & kicker already legible for clean player thumbnails.
+  const titleMove = isOpener ? 1 : easeOutExpo(frame, 3, 14);
+  const subMove = isOpener ? 1 : easeOutExpo(frame, 8, 14);
+  const dividerWidth = isOpener ? 180 + 80 * easeOutExpo(frame, 0, 22) : 260 * easeOutExpo(frame, 10, 20);
+  const metaMove = isOpener ? easeOutCubic(frame, 0, 14) * 0.15 + 0.85 : easeOutExpo(frame, 14, 14);
+  const metaSlide = isOpener ? 0 : (1 - easeOutExpo(frame, 14, 14)) * 18;
 
-  const dividerWidth = interpolate(frame, [10, 34], [0, 260], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: Easing.out(Easing.cubic),
-  });
+  const pills = scene.bullets.slice(0, 4);
+  const pillBeats = useMemo(
+    () => resolveBulletBeats(stage.sceneTiming, pills, "pill", 22, 6),
+    [stage.sceneTiming, pills]
+  );
+
   const orbitDeg = frame * 0.16;
   const headlineSize = scene.headline.length > 72 ? 54 : scene.headline.length > 48 ? 64 : 74;
   const kickerLabel =
-    scene.kicker || (storyboard.venue ? `${storyboard.venue} · ${storyboard.year}` : `RESEARCH BRIEFING · ${storyboard.year}`);
+    scene.kicker ||
+    (storyboard.venue ? `${storyboard.venue} · ${storyboard.year}` : `RESEARCH BRIEFING · ${storyboard.year}`);
+  const cardTickSrc = stage.sfx?.cardTick;
 
   return (
-    <SceneFrame centered>
+    <SceneFrame
+      centered
+      sceneIndex={stage.sceneIndex}
+      contentDurationFrames={stage.contentDurationFrames}
+      isFirstScene={stage.isFirstScene}
+      isLastScene={stage.isLastScene}
+      incomingTransition={stage.incomingTransition}
+      outgoingTransition={stage.outgoingTransition}
+      cameraMotion={stage.cameraMotion}
+    >
+      {cardTickSrc
+        ? pillBeats.map((beat, idx) => {
+            if (beat.startFrame >= stage.contentDurationFrames || beat.startFrame <= 0) return null;
+            return (
+              <Sequence
+                key={`pill_tick_${idx}`}
+                from={beat.startFrame}
+                durationInFrames={Math.min(6, Math.max(1, stage.contentDurationFrames - beat.startFrame))}
+                name={`sfx_pill_tick_${idx + 1}`}
+              >
+                <Audio src={resolveSfxUrl(cardTickSrc)} volume={0.08} />
+              </Sequence>
+            );
+          })
+        : null}
+
       {/* 2.5D orbital wireframe accent geometry */}
       <svg
         width="960"
@@ -60,7 +92,7 @@ export const TitleCardScene: React.FC<TitleCardSceneProps> = ({
           position: "absolute",
           top: "46%",
           left: "50%",
-          transform: `translate(-50%, -50%) rotate(${orbitDeg}deg)`,
+          transform: `translate(-50%, -50%) rotate(${orbitDeg.toFixed(2)}deg)`,
           opacity: 0.24,
           pointerEvents: "none",
         }}
@@ -99,7 +131,7 @@ export const TitleCardScene: React.FC<TitleCardSceneProps> = ({
           alignItems: "center",
         }}
       >
-        <KickerBadge label={kickerLabel} accent={accent} centered />
+        <KickerBadge label={kickerLabel} accent={accent} centered immediate={isOpener} />
 
         <h1
           style={{
@@ -110,15 +142,16 @@ export const TitleCardScene: React.FC<TitleCardSceneProps> = ({
             letterSpacing: "-0.032em",
             color: "#F8FAFC",
             textShadow: "0 16px 48px rgba(0, 0, 0, 0.55)",
-            opacity: titleSpring,
-            transform: `translateY(${(1 - titleSpring) * 34}px)`,
+            opacity: titleMove,
+            transform: `translateY(${((1 - titleMove) * 28).toFixed(2)}px)`,
           }}
         >
           <HighlightedText
             text={scene.headline}
             terms={scene.highlight_terms}
             accent={accent}
-            delayFrames={12}
+            delayFrames={10}
+            immediate={isOpener}
           />
         </h1>
 
@@ -131,8 +164,8 @@ export const TitleCardScene: React.FC<TitleCardSceneProps> = ({
               lineHeight: 1.42,
               fontWeight: 400,
               color: "#CBD5E1",
-              opacity: subSpring,
-              transform: `translateY(${(1 - subSpring) * 20}px)`,
+              opacity: subMove,
+              transform: `translateY(${((1 - subMove) * 18).toFixed(2)}px)`,
             }}
           >
             {scene.subheadline}
@@ -164,8 +197,8 @@ export const TitleCardScene: React.FC<TitleCardSceneProps> = ({
             border: "1px solid rgba(255, 255, 255, 0.14)",
             boxShadow: "0 20px 50px rgba(0, 0, 0, 0.45)",
             backdropFilter: "blur(14px)",
-            opacity: metaSpring,
-            transform: `translateY(${(1 - metaSpring) * 18}px)`,
+            opacity: metaMove,
+            transform: `translateY(${metaSlide.toFixed(2)}px)`,
           }}
         >
           <div style={{ textAlign: "left" }}>
@@ -184,7 +217,6 @@ export const TitleCardScene: React.FC<TitleCardSceneProps> = ({
 
           <div style={{ width: 1, height: 34, backgroundColor: "rgba(255,255,255,0.14)" }} />
 
-          {/* Ambient equalizer visual */}
           <div style={{ display: "flex", alignItems: "center", gap: 4, height: 28 }}>
             {WAVE_BARS.map((base, idx) => {
               const h = 6 + base * 20 * (0.45 + 0.55 * Math.abs(Math.sin(frame * 0.16 + idx * 0.65)));
@@ -204,8 +236,8 @@ export const TitleCardScene: React.FC<TitleCardSceneProps> = ({
           </div>
         </div>
 
-        {/* Optional quick overview pills */}
-        {scene.bullets.length > 0 && (
+        {/* Beat-synced quick overview pills (reserve vertical space cleanly when waiting) */}
+        {pills.length > 0 && (
           <div
             style={{
               display: "flex",
@@ -213,25 +245,40 @@ export const TitleCardScene: React.FC<TitleCardSceneProps> = ({
               justifyContent: "center",
               gap: 12,
               marginTop: 24,
-              opacity: metaSpring,
+              minHeight: 36,
             }}
           >
-            {scene.bullets.slice(0, 4).map((item, idx) => (
-              <span
-                key={idx}
-                className="font-mono"
-                style={{
-                  fontSize: 13,
-                  color: "#E2E8F0",
-                  padding: "7px 14px",
-                  borderRadius: 999,
-                  backgroundColor: "rgba(30, 41, 59, 0.65)",
-                  border: "1px solid rgba(255,255,255,0.1)",
-                }}
-              >
-                {item}
-              </span>
-            ))}
+            {pills.map((entry, idx) => {
+              const start = pillBeats[idx].startFrame;
+              const visible = frame >= start;
+              const op = easeOutCubic(frame, start, 7);
+              const pop = easeOutBack(frame, start, 12, 1.12);
+              const isLatest =
+                visible &&
+                pillBeats.every((b, j) => j <= idx || frame < b.startFrame) &&
+                Boolean(pillBeats[idx].triggerWord);
+              return (
+                <span
+                  key={idx}
+                  className="font-mono"
+                  style={{
+                    fontSize: 13,
+                    fontWeight: isLatest ? 600 : 500,
+                    color: isLatest ? "#FFFFFF" : "#E2E8F0",
+                    padding: "7px 15px",
+                    borderRadius: 999,
+                    backgroundColor: isLatest ? rgba(accent, 0.2) : "rgba(30, 41, 59, 0.65)",
+                    border: `1px solid ${isLatest ? rgba(accent, 0.65) : "rgba(255,255,255,0.12)"}`,
+                    boxShadow: isLatest ? `0 0 18px ${rgba(accent, 0.28)}` : "none",
+                    visibility: visible ? "visible" : "hidden",
+                    opacity: op,
+                    transform: `translateY(${((1 - pop) * 14).toFixed(2)}px) scale(${(0.92 + 0.08 * pop).toFixed(4)})`,
+                  }}
+                >
+                  {getBulletText(entry)}
+                </span>
+              );
+            })}
           </div>
         )}
       </div>

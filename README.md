@@ -19,9 +19,9 @@ flowchart LR
 
 - **Dark-mode 2D/2.5D motion graphics** (`#0A0E17` obsidian stage, drifting micro-grid and receding perspective floor, dynamic domain-tinted radial glows, frosted glassmorphic cards, spring-physics entrances, segmented top chapter progress bar, and locally bundled **Inter** + **JetBrains Mono** fonts for offline rendering).
 - **6 reusable Remotion templates**: `title_card`, `sota_cards`, `gap_split`, `figure_spotlight` (Ken Burns zoom + mathematically locked pulsing reticle, SVG leader line, and floating callout badge), `key_metrics` (animated count-up cards with comparison deltas), and `outro` (numbered takeaways + source citation plaque).
-- **Kokoro-82M neural narration**: Defaults to `bm_daniel` (auto-selecting `en-gb` for `bf_`/`bm_` and `en-us` for `af_`/`am_`), supports normalized weighted voice blending (e.g. `am_fenrir:0.6,bm_george:0.4`), per-scene `voice`/`speed`/`lang` overrides, and an included audition reel generator (`02_scripts/audition_voices.py`).
+- **Pluggable local TTS (`kokoro` CPU + `chatterbox` GPU sidecar)**: Defaults to fast CPU Kokoro-82M (`af_heart:0.65,af_bella:0.35`, auto-selecting `en-us` for `af_`/`am_` and `en-gb` for `bf_`/`bm_`) with weighted voice blending (`am_fenrir:0.6,bm_george:0.4`) and an audition reel script (`02_scripts/audition_voices.py`). For expressive documentary prosody, pass `--tts-backend chatterbox` to run `ChatterboxTTS` inside the isolated `paper2vid-tts` CUDA sidecar environment (`05_admin/environment_gpu_tts.yml`, default `exaggeration=0.65`, `cfg_weight=0.35`, two-phase `bfloat16`/`fp32` staging using ~1.2 GB peak VRAM, optional `--voice-ref` cloning from `01_data/voices/`), releasing 100% of VRAM on exit. Includes per-scene transcript fidelity diff warnings and backend/voice overrides.
 - **Scientific pronunciation overrides with intact captions**: Merges storyboard-specific `pronunciation_map` atop `01_data/pronunciation.json` (49 common terms like `SOTA`, `mRNA`, `RNA-seq`, `p <`) for **TTS input only**, while prompting `faster-whisper` with original text and restoring canonical scientific tokens (including hyphen-joined Whisper outputs such as `state-of-the-art` → `SOTA`) inside synced bottom-third word-highlighted captions.
-- **Broadcast audio mastering, UI SFX & ducked BGM**: Two-pass linear FFmpeg EBU R128 `loudnorm` targeting `-16.0 LUFS` / `-1.5 dBTP`, subtle bundled 48 kHz stereo procedural SFX (`transition_whoosh.wav`, `metric_pop.wav`), and optional `--bgm` looping mixed at `-28 dB` beneath narration with fade-in/out. A seamless 60 s CC0 procedural pad (`01_data/bgm/dark_ambient_loop.mp3`) is included.
+- **Word-exact beat sync, transitions & micro-SFX**: Cards, `gap_split` shifts, figure callouts (with targeted `focus_zoom`), `key_metrics` count-ups, and `outro` takeaways accept optional `trigger_word` cues matched to exact `timing.json` frames via `beatSync.ts` (backward compatible with plain string bullets). Paired with continuous parallax camera motion, 10–11 frame `bloom_flash` / `zoom_push` / `slide_pan` / `cross_fade` cuts, two-pass linear FFmpeg EBU R128 `loudnorm` (`-16.0 LUFS` / `-1.5 dBTP`), 5 bundled 48 kHz stereo procedural SFX WAVs (`bloom_riser.wav`, `transition_whoosh.wav`, `card_tick.wav`, `callout_lock.wav`, `metric_pop.wav`), optional `--bgm` ducked to `-28 dB` (seamless 60 s CC0 `01_data/bgm/dark_ambient_loop.mp3` included), and `make_contact_sheet.py` for 2×4 labeled per-scene QA sheets.
 - **Vector-friendly PDF ingestion**: Extracts deduplicated embedded raster figures (`>= 400×300 px`, CMYK/alpha normalized to RGB with nearest caption matching), renders 120 DPI page previews for inspecting vector-only charts, and crops arbitrary normalized `(0..1)` regions at 300 DPI.
 
 ## Requirements & Disk Footprint
@@ -111,7 +111,7 @@ python 02_scripts/src/storyboard_schema.py --validate 04_results/my_paper/storyb
 python 02_scripts/run_pipeline.py \
   --paper-id my_paper \
   --storyboard 04_results/my_paper/storyboard.json \
-  --voice "bm_daniel" \
+  --voice "af_heart:0.65,af_bella:0.35" \
   --bgm 01_data/bgm/dark_ambient_loop.mp3 \
   --bgm-duck-db -28.0
 ```

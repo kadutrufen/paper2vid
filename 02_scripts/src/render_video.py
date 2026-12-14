@@ -100,9 +100,16 @@ def render_video(
         _stage_file(audio_src, audio_dst)
         audio_public_path = (public_rel_root / audio_src.name).as_posix()
 
-        sfx_props: dict[str, str | None] = {"transition": None, "metricPop": None}
+        sfx_manifest = (
+            ("transition", "transition_whoosh.wav"),
+            ("metricPop", "metric_pop.wav"),
+            ("bloomRiser", "bloom_riser.wav"),
+            ("cardTick", "card_tick.wav"),
+            ("calloutLock", "callout_lock.wav"),
+        )
+        sfx_props: dict[str, str | None] = {key: None for key, _ in sfx_manifest}
         if enable_sfx and sfx_dir.is_dir():
-            for prop_key, filename in (("transition", "transition_whoosh.wav"), ("metricPop", "metric_pop.wav")):
+            for prop_key, filename in sfx_manifest:
                 sfx_file = sfx_dir / filename
                 if sfx_file.is_file():
                     _stage_file(sfx_file, staging_dir / "sfx" / filename)
@@ -170,7 +177,7 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path, help="Destination MP4 file path.")
     parser.add_argument("--remotion-dir", default=REMOTION_DIR, type=Path, help="Path to remotion_studio project.")
     parser.add_argument("--sfx-dir", default=DEFAULT_SFX_DIR, type=Path, help="Directory with procedural UI SFX WAVs.")
-    parser.add_argument("--no-sfx", action="store_true", help="Disable transition whoosh and metric pop SFX.")
+    parser.add_argument("--no-sfx", action="store_true", help="Disable procedural transition, card, callout, and metric SFX.")
     parser.add_argument("--bgm", default=None, type=Path, help="Optional background music track (MP3/WAV/etc.).")
     parser.add_argument(
         "--bgm-duck-db",

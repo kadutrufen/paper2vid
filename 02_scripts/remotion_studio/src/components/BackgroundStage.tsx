@@ -6,6 +6,9 @@ interface BackgroundStageProps {
   accent: string;
   secondary: string;
   sceneIndex: number;
+  cameraOffsetX?: number;
+  cameraOffsetY?: number;
+  cameraScale?: number;
 }
 
 const PARTICLES = Array.from({ length: 24 }, (_, i) => {
@@ -28,13 +31,19 @@ export const BackgroundStage: React.FC<BackgroundStageProps> = ({
   accent,
   secondary,
   sceneIndex,
+  cameraOffsetX = 0,
+  cameraOffsetY = 0,
+  cameraScale = 1,
 }) => {
   const frame = useCurrentFrame();
 
-  const orb1X = 18 + Math.sin(frame * 0.008 + sceneIndex * 1.3) * 7;
-  const orb1Y = 20 + Math.cos(frame * 0.006 + sceneIndex * 0.8) * 6;
-  const orb2X = 82 + Math.cos(frame * 0.007 + sceneIndex * 1.1) * 7;
-  const orb2Y = 76 + Math.sin(frame * 0.009 + sceneIndex * 0.6) * 6;
+  const pxGridX = cameraOffsetX * 0.45;
+  const pxGridY = cameraOffsetY * 0.45;
+  const bgScale = 1 + (cameraScale - 1) * 0.55;
+  const orb1X = 18 + Math.sin(frame * 0.008 + sceneIndex * 1.3) * 7 + cameraOffsetX * 0.08;
+  const orb1Y = 20 + Math.cos(frame * 0.006 + sceneIndex * 0.8) * 6 + cameraOffsetY * 0.08;
+  const orb2X = 82 + Math.cos(frame * 0.007 + sceneIndex * 1.1) * 7 - cameraOffsetX * 0.06;
+  const orb2Y = 76 + Math.sin(frame * 0.009 + sceneIndex * 0.6) * 6 - cameraOffsetY * 0.06;
   const gridShiftY = (frame * 0.9) % 64;
   const flatShiftX = (frame * 0.22) % 80;
 
@@ -56,7 +65,7 @@ export const BackgroundStage: React.FC<BackgroundStageProps> = ({
             linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px)
           `,
           backgroundSize: "80px 80px",
-          transform: `translate3d(${-flatShiftX}px, 0, 0)`,
+          transform: `translate3d(${-flatShiftX + pxGridX}px, ${pxGridY}px, 0) scale(${bgScale})`,
           maskImage:
             "radial-gradient(ellipse 85% 75% at 50% 45%, black 25%, transparent 100%)",
           WebkitMaskImage:
@@ -80,7 +89,7 @@ export const BackgroundStage: React.FC<BackgroundStageProps> = ({
           style={{
             width: "100%",
             height: "100%",
-            transform: "rotateX(68deg)",
+            transform: `rotateX(68deg) translate3d(${cameraOffsetX * 0.72}px, 0, 0)`,
             transformOrigin: "center bottom",
             backgroundImage: `
               linear-gradient(to right, ${rgba(accent, 0.14)} 1px, transparent 1px),
@@ -143,7 +152,7 @@ export const BackgroundStage: React.FC<BackgroundStageProps> = ({
               backgroundColor: rgba(tint, 0.9),
               boxShadow: `0 0 ${p.size * 4}px ${rgba(tint, 0.55)}`,
               opacity,
-              transform: `translate3d(${dx}px, ${dy}px, 0)`,
+              transform: `translate3d(${dx + cameraOffsetX * 0.85}px, ${dy + cameraOffsetY * 0.85}px, 0)`,
             }}
           />
         );

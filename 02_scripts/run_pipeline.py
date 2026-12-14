@@ -15,6 +15,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from src import (
     DEFAULT_BGM_DUCK_DB,
+    DEFAULT_CHATTERBOX_CFG_WEIGHT,
+    DEFAULT_CHATTERBOX_EXAGGERATION,
     DEFAULT_FPS,
     DEFAULT_MODEL_DIR,
     DEFAULT_PAGE_DPI,
@@ -58,6 +60,19 @@ def main() -> None:
     parser.add_argument("--ollama-url", default="http://localhost:11434", help="Local Ollama server URL.")
     parser.add_argument("--accent-color", default="#38BDF8", help="Primary hex accent color for Ollama draft.")
 
+    parser.add_argument(
+        "--tts-backend",
+        default=None,
+        choices=["kokoro", "chatterbox", "f5"],
+        help="TTS backend override ('kokoro' CPU default, 'chatterbox' GPU sidecar, or 'f5').",
+    )
+    parser.add_argument(
+        "--tts-python",
+        type=Path,
+        default=None,
+        help="Optional explicit path to the `paper2vid-tts` Python interpreter (auto-discovered if omitted).",
+    )
+    parser.add_argument("--tts-device", default="auto", choices=["auto", "cuda", "cpu"], help="GPU TTS worker device.")
     parser.add_argument("--model-dir", type=Path, default=DEFAULT_MODEL_DIR, help="Kokoro-82M v1.0 model directory.")
     parser.add_argument(
         "--pronunciation",
@@ -68,10 +83,28 @@ def main() -> None:
     parser.add_argument(
         "--voice",
         default=None,
-        help=f"Kokoro voice override or weighted blend (storyboard default: '{DEFAULT_VOICE}', auto en-gb).",
+        help=f"Kokoro voice override or weighted blend (storyboard default: '{DEFAULT_VOICE}', auto en-us).",
     )
-    parser.add_argument("--speed", type=float, default=None, help="Kokoro TTS speech speed multiplier override.")
+    parser.add_argument(
+        "--voice-ref",
+        default=None,
+        help="Optional 10-15s reference WAV (e.g. 01_data/voices/ref.wav) for zero-shot GPU voice cloning.",
+    )
+    parser.add_argument(
+        "--exaggeration",
+        type=float,
+        default=None,
+        help=f"Chatterbox expressiveness weight (default: {DEFAULT_CHATTERBOX_EXAGGERATION:.2f}).",
+    )
+    parser.add_argument(
+        "--cfg-weight",
+        type=float,
+        default=None,
+        help=f"Chatterbox/F5 CFG pacing weight (default: {DEFAULT_CHATTERBOX_CFG_WEIGHT:.2f}).",
+    )
+    parser.add_argument("--speed", type=float, default=None, help="TTS speech speed multiplier override.")
     parser.add_argument("--lang", default=None, help="Kokoro language override ('en-us'/'en-gb'; auto-detected by default).")
+    parser.add_argument("--seed", type=int, default=42, help="Base deterministic seed for GPU neural TTS.")
     parser.add_argument("--pause-sec", type=float, default=DEFAULT_PAUSE_SEC, help="Inter-scene pause duration in sec.")
     parser.add_argument("--fps", type=int, default=DEFAULT_FPS, help="Video frame rate (default: 30).")
     parser.add_argument("--target-lufs", type=float, default=DEFAULT_TARGET_LUFS, help="Target narration loudness in LUFS.")
@@ -80,7 +113,7 @@ def main() -> None:
     parser.add_argument("--skip-audio", action="store_true", help="Reuse existing 04_results/<paper_id>/timing.json and WAV.")
 
     parser.add_argument("--sfx-dir", type=Path, default=DEFAULT_SFX_DIR, help="Directory with procedural UI SFX WAVs.")
-    parser.add_argument("--no-sfx", action="store_true", help="Disable transition whoosh and metric pop SFX.")
+    parser.add_argument("--no-sfx", action="store_true", help="Disable procedural transition, card, callout, and metric SFX.")
     parser.add_argument("--bgm", type=Path, default=None, help="Optional background music track ducked under narration.")
     parser.add_argument(
         "--bgm-duck-db",
@@ -167,9 +200,16 @@ def main() -> None:
             output_dir=paper_dir,
             model_dir=args.model_dir,
             pronunciation_path=args.pronunciation,
+            tts_backend=args.tts_backend,
+            tts_python=args.tts_python,
+            tts_device=args.tts_device,
             voice=args.voice,
+            voice_ref=args.voice_ref,
+            exaggeration=args.exaggeration,
+            cfg_weight=args.cfg_weight,
             speed=args.speed,
             lang=args.lang,
+            seed=args.seed,
             pause_sec=args.pause_sec,
             fps=args.fps,
             target_lufs=args.target_lufs,

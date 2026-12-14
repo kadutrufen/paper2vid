@@ -17,7 +17,12 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src import DEFAULT_VOICE
+from src import (
+    DEFAULT_CHATTERBOX_CFG_WEIGHT,
+    DEFAULT_CHATTERBOX_EXAGGERATION,
+    DEFAULT_TTS_BACKEND,
+    DEFAULT_VOICE,
+)
 
 SceneTemplate = Literal[
     "title_card",
@@ -27,8 +32,47 @@ SceneTemplate = Literal[
     "key_metrics",
     "outro",
 ]
+TTSBackendName = Literal["kokoro", "chatterbox", "f5"]
+TransitionType = Literal["bloom_flash", "zoom_push", "slide_pan", "cross_fade"]
+CameraMotionType = Literal["slow_push", "drift_pan", "focus_zoom", "none"]
 
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+class BulletItem(BaseModel):
+    """Structured bullet card/row entry supporting optional word-exact beat sync."""
+
+    text: str = Field(..., min_length=1, description="Bullet text (optionally 'Short Label: concise detail').")
+    trigger_word: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Optional word or short phrase matched case-insensitively against timing.json words in this scene.",
+    )
+    trigger_occurrence: int = Field(
+        default=1,
+        ge=1,
+        description="1-based match occurrence when trigger_word appears multiple times in the scene.",
+    )
+
+    @field_validator("text")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Bullet text cannot be blank.")
+        return cleaned
+
+    @field_validator("trigger_word")
+    @classmethod
+    def strip_trigger(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+BulletEntry = str | BulletItem
 
 
 class MetricItem(BaseModel):
@@ -38,6 +82,25 @@ class MetricItem(BaseModel):
     value: str = Field(..., min_length=1, max_length=24, description="Hero figure string, e.g. '94.2%' or '3.8x'.")
     delta: str | None = Field(default=None, max_length=32, description="Optional comparison delta, e.g. '+6.4% vs SOTA'.")
     context: str | None = Field(default=None, max_length=110, description="Optional brief explanation or benchmark.")
+    trigger_word: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Optional spoken anchor word/phrase starting this metric reveal and numeric count-up.",
+    )
+    trigger_occurrence: int = Field(
+        default=1,
+        ge=1,
+        description="1-based match occurrence when trigger_word appears multiple times in the scene.",
+    )
+
+    @field_validator("trigger_word")
+    @classmethod
+    def strip_trigger(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class Scene(BaseModel):
@@ -57,9 +120,24 @@ class Scene(BaseModel):
     )
     headline: str = Field(..., min_length=1, max_length=120, description="Concise display headline shown on screen.")
     subheadline: str | None = Field(default=None, max_length=180, description="Optional supporting line.")
-    bullets: list[str] = Field(
+    bullets: list[BulletEntry] = Field(
         default_factory=list,
-        description="Bullet points for sota_cards (cards), gap_split (first half=gap vs second half=shift), figure_spotlight sidebar, or outro.",
+        description=(
+            "Bullet strings (or {text, trigger_word, trigger_occurrence} objects for word-exact sync) for "
+            "title_card pills, sota_cards, gap_split (first half=gap vs second half=shift), figure_spotlight sidebar, "
+            "key_metrics notes, or outro takeaways."
+        ),
+    )
+    shift_trigger_word: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Optional anchor word/phrase firing the central divider arrow and right-pane shift in gap_split.",
+    )
+    shift_trigger_occurrence: int = Field(
+        default=1,
+        ge=1,
+        description="1-based occurrence index for shift_trigger_word in gap_split.",
     )
     metrics: list[MetricItem] = Field(
         default_factory=list,
@@ -79,13 +157,52 @@ class Scene(BaseModel):
         default=None,
         description="Optional normalized [x, y] anchor (0.0-1.0) inside the figure viewport for the callout reticle.",
     )
+    callout_trigger_word: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Optional anchor word/phrase revealing the figure_spotlight beacon, leader line, KEY INSIGHT pill, and focus zoom.",
+    )
+    callout_trigger_occurrence: int = Field(
+        default=1,
+        ge=1,
+        description="1-based occurrence index for callout_trigger_word in figure_spotlight.",
+    )
+    transition: TransitionType | None = Field(
+        default=None,
+        description="Optional incoming transition ('bloom_flash', 'zoom_push', 'slide_pan', 'cross_fade'). Defaults to 'bloom_flash' on major narrative shifts.",
+    )
+    camera_motion: CameraMotionType | None = Field(
+        default=None,
+        description="Optional continuous scene camera preset ('slow_push', 'drift_pan', 'focus_zoom', 'none').",
+    )
     highlight_terms: list[str] = Field(
         default_factory=list,
         description="Important words or short phrases to highlight visually in text and captions.",
     )
+    tts_backend: TTSBackendName | None = Field(
+        default=None,
+        description="Optional per-scene TTS backend override ('kokoro', 'chatterbox', or 'f5').",
+    )
     voice: str | None = Field(
         default=None,
         description="Optional per-scene Kokoro voice ID or weighted blend (e.g. 'bm_george' or 'af_heart:0.65,af_bella:0.35').",
+    )
+    voice_ref: str | None = Field(
+        default=None,
+        description="Optional per-scene path to a 10-15s reference WAV (e.g. '01_data/voices/ref.wav') for zero-shot GPU voice cloning.",
+    )
+    exaggeration: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=2.0,
+        description=f"Optional per-scene Chatterbox expressiveness override (pipeline default: {DEFAULT_CHATTERBOX_EXAGGERATION:.2f}, typical 0.40-0.70).",
+    )
+    cfg_weight: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description=f"Optional per-scene Chatterbox CFG/pacing weight override (pipeline default: {DEFAULT_CHATTERBOX_CFG_WEIGHT:.2f}, lower = more deliberate/expressive).",
     )
     speed: float | None = Field(
         default=None,
@@ -114,6 +231,14 @@ class Scene(BaseModel):
             raise ValueError("Field cannot be blank.")
         return cleaned
 
+    @field_validator("shift_trigger_word", "callout_trigger_word")
+    @classmethod
+    def strip_optional_trigger(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
     @field_validator("callout_point")
     @classmethod
     def validate_callout_point(cls, value: tuple[float, float] | None) -> tuple[float, float] | None:
@@ -134,11 +259,34 @@ class Storyboard(BaseModel):
     venue: str | None = Field(default=None, max_length=80, description="Optional journal, conference, or preprint tag.")
     accent_color: str = Field(default="#38BDF8", description="Primary accent hex color (#RRGGBB).")
     secondary_color: str = Field(default="#A78BFA", description="Secondary accent hex color (#RRGGBB) for ambient glow.")
+    tts_backend: TTSBackendName = Field(
+        default=DEFAULT_TTS_BACKEND,
+        description="TTS synthesis backend ('kokoro' fast CPU default, 'chatterbox' expressive GPU sidecar, or 'f5').",
+    )
     voice: str = Field(
         default=DEFAULT_VOICE,
-        description="Kokoro-82M voice ID or weighted blend (default: 'bm_daniel', auto-selecting en-gb; e.g. 'af_heart', 'bm_george', 'am_fenrir:0.6,bm_george:0.4').",
+        description=(
+            f"Kokoro-82M voice ID or weighted blend (default: '{DEFAULT_VOICE}', auto-selecting en-us; "
+            "shortlist: 'af_heart', 'af_bella', 'af_heart:0.65,af_bella:0.35', 'am_fenrir:0.6,bm_george:0.4')."
+        ),
     )
-    speed: float = Field(default=1.0, ge=0.6, le=1.5, description="Default speech speed multiplier passed to Kokoro TTS.")
+    voice_ref: str | None = Field(
+        default=None,
+        description="Optional default path to a 10-15s reference WAV inside 01_data/voices/ for zero-shot GPU TTS cloning.",
+    )
+    exaggeration: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=2.0,
+        description=f"Optional default Chatterbox expressiveness control (pipeline default: {DEFAULT_CHATTERBOX_EXAGGERATION:.2f}, typical 0.40-0.70).",
+    )
+    cfg_weight: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description=f"Optional default Chatterbox CFG/pacing guidance weight (pipeline default: {DEFAULT_CHATTERBOX_CFG_WEIGHT:.2f}, typical 0.35-0.55).",
+    )
+    speed: float = Field(default=1.0, ge=0.6, le=1.5, description="Default speech speed multiplier.")
     lang: str | None = Field(
         default=None,
         description="Optional default Kokoro language code ('en-us' or 'en-gb'). Auto-inferred from primary voice prefix when omitted.",
